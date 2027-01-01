@@ -3,7 +3,7 @@ import sqlite3
 from datetime import datetime
 import ollama
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder="Static", static_url_path="/static")
 
 
 # Function to create database and table
@@ -134,4 +134,4 @@ def home():
 # Run the app
 if __name__ == "__main__":
     create_database()
-    app.run(debug=True)
+    app.run()
