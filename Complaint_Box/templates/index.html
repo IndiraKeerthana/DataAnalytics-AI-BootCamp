@@ -10,6 +10,7 @@
 
     <h1>Customer Complaint Form</h1>
 
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
     <form method="POST" class="form-box">
         <label>Name:</label>
         <input type="text" name="name" required>
