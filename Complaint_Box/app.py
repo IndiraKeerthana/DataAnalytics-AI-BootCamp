@@ -1,66 +1,45 @@
 from flask import Flask, render_template, request
+from pathlib import Path
+from contextlib import closing
 import sqlite3
 from datetime import datetime
 import ollama
 
 app = Flask(__name__, static_folder="Static", static_url_path="/static")
+app.config["DATABASE"] = str(Path(__file__).with_name("complaints.db"))
 
 
-# Function to create database and table
+# Open a scoped SQLite connection for each operation.
 def create_database():
-    conn = sqlite3.connect("complaints.db")
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS complaints (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT NOT NULL,
-            complaint TEXT NOT NULL,
-            ai_reply TEXT,
-            created_at TEXT NOT NULL
-        )
-    """)
-
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(app.config["DATABASE"])) as conn:
+        with conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS complaints (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    email TEXT NOT NULL,
+                    complaint TEXT NOT NULL,
+                    ai_reply TEXT,
+                    created_at TEXT NOT NULL
+                )
+            """)
 
 
-# Function to save complaint into database
 def save_complaint(name, email, complaint, ai_reply):
-    conn = sqlite3.connect("complaints.db")
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        INSERT INTO complaints (name, email, complaint, ai_reply, created_at)
-        VALUES (?, ?, ?, ?, ?)
-    """, (
-        name,
-        email,
-        complaint,
-        ai_reply,
-        datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    ))
-
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(app.config["DATABASE"])) as conn:
+        with conn:
+            conn.execute("""
+                INSERT INTO complaints (name, email, complaint, ai_reply, created_at)
+                VALUES (?, ?, ?, ?, ?)
+            """, (name, email, complaint, ai_reply, datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
 
 
-# Function to get all complaints from database
 def get_all_complaints():
-    conn = sqlite3.connect("complaints.db")
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        SELECT id, name, email, complaint, ai_reply, created_at
-        FROM complaints
-        ORDER BY id DESC
-    """)
-
-    complaints = cursor.fetchall()
-    conn.close()
-
-    return complaints
+    with closing(sqlite3.connect(app.config["DATABASE"])) as conn:
+        return conn.execute("""
+            SELECT id, name, email, complaint, ai_reply, created_at
+            FROM complaints ORDER BY id DESC
+        """).fetchall()
 
 
 # Function to generate AI reply using Ollama
@@ -109,17 +88,23 @@ Customer Support Team
 # Main route
 @app.route("/", methods=["GET", "POST"])
 def home():
+    create_database()
     ai_reply = ""
-
     if request.method == "POST":
-        name = request.form["name"]
-        email = request.form["email"]
-        complaint = request.form["complaint"]
-
-        # AI integration happens here
-        ai_reply = generate_ai_reply(name, email, complaint)
-
-        # Save complaint and AI reply into database
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip()
+        complaint = request.form.get("complaint", "").strip()
+        if not name or "@" not in email or not complaint:
+            return render_template("index.html", ai_reply="", complaints=get_all_complaints(),
+                                   error="Please complete all complaint fields."), 400
+        try:
+            ai_reply = generate_ai_reply(name, email, complaint)
+            if not isinstance(ai_reply, str) or not ai_reply.strip():
+                raise ValueError("Empty AI response")
+        except Exception:
+            app.logger.warning("Local AI service unavailable")
+            return render_template("index.html", ai_reply="", complaints=get_all_complaints(),
+                                   error="The local AI service is unavailable. Please try again."), 503
         save_complaint(name, email, complaint, ai_reply)
 
     complaints = get_all_complaints()
